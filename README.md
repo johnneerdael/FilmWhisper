@@ -1,102 +1,72 @@
 # FilmWhisper: Bitmagnet Stremio Addon
 
-This project provides a Stremio addon that searches a Bitmagnet instance for torrents related to movies and series requested by Stremio. It then uses Premiumize to potentially generate direct download links, presenting them as streamable sources within Stremio.
+This project provides a Stremio addon that searches a Bitmagnet instance for torrents and uses StremThru-backed debrid providers for cached direct streams. It can optionally expose torrent/P2P fallback streams when cached-only mode is disabled.
 
 **Note:** As indicated in the compose files, this is primarily intended for local/personal use.
 
 ## Features
 
-*   Integrates with Stremio to provide streaming sources.
-*   Queries a Bitmagnet instance for relevant torrents based on IMDB ID.
-*   Optionally uses TMDB API to enhance metadata lookup.
-*   Leverages Premiumize API to check cache status and potentially provide direct download links.
+* Integrates with Stremio to provide streaming sources.
+* Queries a Bitmagnet instance for relevant movie and series torrents.
+* Optionally uses TMDB API to improve title/year matching before searching Bitmagnet.
+* Checks cache availability through StremThru for RealDebrid, TorBox, AllDebrid, Premiumize, Debrid-Link, Debrider, EasyDebrid, Offcloud, and PikPak.
+* Supports strict cached-only mode that hides uncached debrid results and torrent/P2P fallback streams.
 
 ## Requirements
 
-*   Docker and Docker Compose
-*   A running Bitmagnet instance accessible from this addon.
-*   A Premiumize API Key.
-*   A TMDB API Key.
+* Docker and Docker Compose, or Deno for direct development.
+* A running Bitmagnet instance accessible from this addon.
+* One or more supported debrid provider API keys for cached direct streams.
+* Optional TMDB API key for better metadata matching.
 
 ## Configuration
 
-This addon uses a web interface for configuration, but requires a server-side secret key for encrypting the settings.
+This is a breaking configuration change from the old Premiumize-only model. Existing install links should be regenerated from `/configure`.
 
-**1. Server Setup (Environment Variables):**
+Server environment:
 
-Before running the addon server, you **must** set the `ADDON_SECRET_KEY` environment variable. Create a `.env` file by copying `.env.example`:
+* `ADDON_SECRET_KEY`: required, encrypts user config.
+* `BITMAGNET_URL`: required, Bitmagnet base URL.
+* `TMDB_API_KEY`: optional, improves metadata matching.
+* `STREMTHRU_URL`: optional, overrides the default StremThru base URL.
+* `PORT`: optional, defaults to `7000`.
+
+User configuration:
+
+* Add one or more Debrid providers on `/configure`.
+* Enable "Display only cached debrid streams" to hide torrent/P2P fallback streams.
+* Advanced Bitmagnet timeout, sort, and search-limit controls remain in the encrypted user config.
+
+Create a `.env` file by copying `.env.example`:
 
 ```bash
 cp .env.example .env
 ```
 
-Edit the `.env` file and set:
-
-*   `ADDON_SECRET_KEY`: **Required.** A strong, unique passphrase (at least 32 characters recommended). This is used to encrypt user configuration. **Keep this secret!** Anyone with this key can potentially decrypt user API keys if they intercept an installation URL.
-*   `PORT`: Optional. The port the addon server will listen on (default: 7000).
-*   `BITMAGNET_URL`: Optional. Allows setting a static Bitmagnet GraphQL API URL (e.g., `http://bitmagnet:3333`). If set, the addon will skip the Bitmagnet URL configuration step in the web interface. This is useful if running within the same Docker network as Bitmagnet, allowing you to use the service name (`bitmagnet`) instead of exposing the Bitmagnet port externally.
-
-**2. User Configuration (Web Interface):**
-
-Once the server is running with the `ADDON_SECRET_KEY` set:
-
-*   Navigate your browser to the addon's configuration page (e.g., `http://<your-server-ip>:<port>/configure`).
-*   Fill in the required and optional settings:
-    *   **Bitmagnet URL (Required):** The full URL to your Bitmagnet instance's GraphQL API (e.g., `http://your-bitmagnet-ip:3333`).
-    *   **TMDB API Key (Optional):** Your TMDB API key (v3). Needed for better metadata matching.
-    *   **Premiumize API Key (Optional):** Your Premiumize API key. Needed for generating direct download links.
-    *   **Advanced Options:** Timeout, Sort Field, Sort Direction, Search Limit.
-*   Click "Generate Installation Link".
-*   The page will display a Stremio installation link (e.g., `stremio://<host>/<encrypted-token>/manifest.json`). This link contains your configuration, encrypted using the server's `ADDON_SECRET_KEY`.
-
 ## How to Run
 
-There are several ways to run the addon:
+Using Docker with the bundled Bitmagnet/PostgreSQL stack:
 
-**1. Using Docker (Recommended for Production/Full Setup):**
+```bash
+docker compose up -d
+```
 
-This method runs the addon, Bitmagnet, and a PostgreSQL database together.
+Using Docker for development:
 
-*   Ensure you have Docker and Docker Compose installed.
-*   Make sure you have created and configured your `.env` file as described in the **Configuration** section.
-*   Run the following command in your terminal:
+```bash
+docker compose -f DEVELOPMENT-docker-compose.yml up --build -d
+```
 
-    ```bash
-    docker compose up -d
-    ```
+Using Deno directly:
 
-**2. Using Docker (Development - Addon Only):**
-
-This method builds and runs only the addon container, assuming you have a separate Bitmagnet instance running and accessible.
-
-*   Ensure you have Docker and Docker Compose installed.
-*   Make sure you have created and configured your `.env` file.
-*   Run the following command:
-
-    ```bash
-    docker compose -f DEVELOPMENT-docker-compose.yml up --build -d
-    ```
-
-**3. Using Deno (Directly):**
-
-This method runs the addon directly using the Deno runtime. Useful for development if you prefer not to use Docker for the addon itself.
-
-*   Ensure you have Deno installed (https://deno.land/).
-*   Make sure you have created and configured your `.env` file.
-*   Run the following command in your terminal:
-
-    ```bash
-    deno task dev
-    ```
-    *(This uses the `dev` task defined in `deno.json`, which includes `--watch` for automatic restarts on file changes.)*
-
----
+```bash
+deno task dev
+```
 
 ## Usage in Stremio
 
-1.  Ensure the addon server is running with the correct `ADDON_SECRET_KEY` set in its environment (e.g., via Docker Compose with the `.env` file or `deno run --allow-env ...`).
-2.  Generate the installation link using the `/configure` page as described above.
-3.  Click the generated "Install Addon" link (or copy/paste it into Stremio's search bar).
-4.  Stremio will install the addon using the URL containing the encrypted configuration token.
+1. Ensure the addon server is running with `ADDON_SECRET_KEY` and `BITMAGNET_URL` set.
+2. Open `/configure`, add debrid providers, choose cached-only behavior, and generate the installation link.
+3. Click the generated Stremio link or paste the web manifest URL into Stremio.
 
-The addon should now be listed, and stream sources from Bitmagnet/Premiumize will appear when viewing movie/series details.
+The addon will list cached StremThru direct streams where available and, unless cached-only mode is enabled, torrent/P2P fallback streams from Bitmagnet.

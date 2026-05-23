@@ -1,5 +1,5 @@
 # Use an official Deno runtime as a parent image (using a specific version for stability)
-FROM denoland/deno:alpine-2.2.7
+FROM denoland/deno:alpine-2.7.10
 WORKDIR /app
 
 COPY deno.lock .
