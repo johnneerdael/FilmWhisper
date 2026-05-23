@@ -1,0 +1,9 @@
+{
+  "tasks": {
+    "dev": "deno run --unstable-kv --allow-env --allow-read --allow-write --allow-net --watch src/main.ts"
+  },
+  "imports": {
+    "stremio-addon-sdk": "jsr:@mkcfdc/stremio-addon-sdk@^0.1.2",
+    "jose": "https://deno.land/x/jose@v5.2.3/index.ts"
+  }
+}
