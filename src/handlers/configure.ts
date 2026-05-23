@@ -1,6 +1,7 @@
-import type { Manifest, ManifestConfigType } from '../deps.ts';
+import type { Manifest } from '../deps.ts';
 import type { Config } from '../types.ts';
 import { isKeyInitialized } from '../lib/crypto.ts';
+import { listServices } from "../lib/debrid/services.ts";
 
 export function serveConfigPage(
     requestUrl: URL,
@@ -9,11 +10,18 @@ export function serveConfigPage(
 ): Response {
     const currentHost = requestUrl.origin;
     const keyInitialized = isKeyInitialized();
-    const bitmagnetUrlFromEnv = Deno.env.get("BITMAGNET_URL");
     let formHtml = '';
+    const existingDebridServices = existingConfig?.debridServices || [];
+    const services = listServices();
+    const providerRows = (existingDebridServices.length ? existingDebridServices : [{ service: services[0]?.id || "", apiKey: "" }])
+        .map((entry, index) => renderProviderRow(index, entry.service, entry.apiKey))
+        .join("");
 
     // Build form fields from manifest.config
-    manifest.config?.forEach((item: ManifestConfigType) => {
+    manifest.config?.forEach((item) => {
+        if (["bitmagnetUrl", "tmdbApiKey", "premiumizeApiKey"].includes(item.key)) {
+            return;
+        }
         const requiredLabel = item.required ? ' (Required)' : ' (Optional)';
         const inputId = `config_${item.key}`;
         let valueToSet: string | undefined = undefined;
@@ -43,18 +51,7 @@ export function serveConfigPage(
                 formHtml += `<input type="password" id="${inputId}" name="${escapeHtml(item.key)}" ${item.required ? 'required' : ''} placeholder="${escapeHtml(item.title || '')}">\n`;
                 break;
             case 'text':
-                if (item.key === 'bitmagnetUrl') {
-                    if (bitmagnetUrlFromEnv) {
-                        formHtml += `<p style="padding: 10px; background-color: rgba(28, 10, 51, 0.7); border-radius: 6px; border: 1px solid rgba(126, 59, 255, 0.3); word-break: break-all;">${escapeHtml(bitmagnetUrlFromEnv)}</p>\n`;
-                        formHtml += `<small>This URL is set via the BITMAGNET_URL environment variable and cannot be changed here.</small>\n`;
-                        formHtml += `<input type="hidden" name="${escapeHtml(item.key)}" value="${escapeHtml(bitmagnetUrlFromEnv)}">\n`;
-                    } else {
-                        formHtml += `<input type="url" id="${inputId}" name="${escapeHtml(item.key)}" required placeholder="https://your-bitmagnet.example.com" ${valueAttr} pattern="https?://.+">\n`;
-                        formHtml += `<small>Must start with http:// or https://</small>\n`;
-                    }
-                } else {
-                    formHtml += `<input type="text" id="${inputId}" name="${escapeHtml(item.key)}" ${item.required ? 'required' : ''} placeholder="${escapeHtml(item.title || '')}" ${valueAttr}>\n`;
-                }
+                formHtml += `<input type="text" id="${inputId}" name="${escapeHtml(item.key)}" ${item.required ? 'required' : ''} placeholder="${escapeHtml(item.title || '')}" ${valueAttr}>\n`;
                 break;
             case 'number':
                 formHtml += `<input type="number" id="${inputId}" name="${escapeHtml(item.key)}" ${item.required ? 'required' : ''} ${valueAttr} min="${item.key === 'bitmagnetSearchLimit' ? '1' : '5'}" max="${item.key === 'bitmagnetSearchLimit' ? '100' : ''}">\n`;
@@ -178,6 +175,13 @@ export function serveConfigPage(
             height: 18px;
             accent-color: var(--vibrant-purple);
         }
+
+        .provider-row {
+            border: 1px solid rgba(126, 59, 255, 0.3);
+            border-radius: 8px;
+            padding: 12px;
+            margin-bottom: 12px;
+        }
         
         button, .button-link {
             background: linear-gradient(135deg, var(--vibrant-purple), var(--accent-purple));
@@ -291,6 +295,10 @@ export function serveConfigPage(
     <p>Enter details below. Configuration will be encrypted in the installation link.</p>
     ${!keyInitialized ? '<p class="error-message">Warning: ADDON_SECRET_KEY not set. Configuration cannot be saved securely.</p>' : ''}
     <form id="config-form">
+        <div id="provider-list">
+            ${providerRows}
+        </div>
+        <button type="button" onclick="addProviderRow()">Add Debrid Provider</button>
         ${formHtml}
         <button type="submit" ${!keyInitialized ? 'disabled' : ''}>Generate Installation Link</button>
         ${!keyInitialized ? '<p class="error-message">Cannot generate link: ADDON_SECRET_KEY not configured.</p>' : ''}
@@ -310,6 +318,36 @@ export function serveConfigPage(
         const currentHostFromServer = "${escapeJsString(currentHost)}";
         // Remove trailing slash if present
         const currentHostTrimmed = currentHostFromServer.replace(/\\/$/, '');
+        const debridServices = ${JSON.stringify(listServices())};
+
+        function providerOptions(selectedService) {
+            return debridServices.map((service) => {
+                const selected = service.id === selectedService ? 'selected' : '';
+                return '<option value="' + service.id + '" ' + selected + '>' + service.name + '</option>';
+            }).join('');
+        }
+
+        function nextProviderIndex() {
+            return document.querySelectorAll('[data-provider-row]').length;
+        }
+
+        function addProviderRow() {
+            const index = nextProviderIndex();
+            const container = document.getElementById('provider-list');
+            const wrapper = document.createElement('div');
+            wrapper.className = 'provider-row';
+            wrapper.setAttribute('data-provider-row', '');
+            wrapper.innerHTML = '<label>Debrid Provider:</label>' +
+                '<select name="debridService_' + index + '">' + providerOptions(debridServices[0]?.id || '') + '</select>' +
+                '<label>API Key:</label>' +
+                '<input type="password" name="debridApiKey_' + index + '" aria-label="Provider API Key">' +
+                '<button type="button" class="remove-provider-button" onclick="removeProviderRow(this)">Remove provider</button>';
+            container.appendChild(wrapper);
+        }
+
+        function removeProviderRow(button) {
+            button.closest('[data-provider-row]').remove();
+        }
     
         document.getElementById("config-form").addEventListener("submit", async (event) => {
             event.preventDefault();
@@ -378,6 +416,22 @@ function escapeHtml(unsafe: string): string {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;");
+}
+
+function renderProviderRow(index: number, selectedService: string, apiKey: string): string {
+    const options = listServices().map((service) => {
+        const selected = selectedService === service.id ? "selected" : "";
+        return `<option value="${escapeHtml(service.id)}" ${selected}>${escapeHtml(service.name)}</option>`;
+    }).join("\n");
+    return `
+        <div class="provider-row" data-provider-row>
+            <label>Debrid Provider:</label>
+            <select name="debridService_${index}">${options}</select>
+            <label>API Key:</label>
+            <input type="password" name="debridApiKey_${index}" value="${escapeHtml(apiKey)}" aria-label="Provider API Key">
+            <button type="button" class="remove-provider-button" onclick="removeProviderRow(this)">Remove provider</button>
+        </div>
+    `;
 }
 
 function escapeJsString(unsafe: string): string {

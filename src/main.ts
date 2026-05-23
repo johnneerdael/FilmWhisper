@@ -15,9 +15,7 @@ const manifest: Manifest = {
     description: 'Provides movie/series streams from Bitmagnet. Requires configuration.',
     catalogs: [], resources: ['stream'], types: ['movie', 'series'], idPrefixes: ['tt'],
     config: [
-        { key: 'bitmagnetUrl', type: 'text', title: 'Bitmagnet URL (e.g., http://192.168.1.10:3333)', required: true },
-        { key: 'tmdbApiKey', type: 'password', title: 'TMDB API Key', required: false },
-        { key: 'premiumizeApiKey', type: 'password', title: 'Premiumize API Key', required: false },
+        { key: 'hideUncached', type: 'checkbox', title: 'Display only cached debrid streams', required: false },
         { key: 'bitmagnetTimeout', type: 'number', title: 'Advanced: Bitmagnet Timeout (seconds)', default: '30', required: false },
         { key: 'bitmagnetSortField', type: 'select', title: 'Advanced: Bitmagnet Sort Field', default: 'Seeders', options: ['Seeders', 'Leechers', 'Size', 'PublishedAt', 'Relevance', 'Name'], required: false },
         { key: 'bitmagnetSortDescending', type: 'checkbox', title: 'Advanced: Sort Descending', default: 'checked', required: false },
@@ -47,11 +45,6 @@ const routes: { pattern: URLPattern; method: string; handler: RouteHandler }[] =
                     console.warn("Failed to decrypt token for pre-filling config page, serving blank form.");
                 } else {
                     console.log("Successfully decrypted token, attempting to pre-fill form.");
-                    const bitmagnetUrlFromEnv = Deno.env.get("BITMAGNET_URL");
-                    if (bitmagnetUrlFromEnv) {
-                        console.log(`Overriding Bitmagnet URL from token with environment variable: ${bitmagnetUrlFromEnv}`);
-                        existingConfig.bitmagnetUrl = bitmagnetUrlFromEnv;
-                    }
                 }
             } else if (jwe) {
                  console.warn("Key not initialized or JWE missing, cannot pre-fill config page.");
