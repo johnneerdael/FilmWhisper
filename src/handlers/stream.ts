@@ -1,11 +1,34 @@
 import type { Stream } from '../deps.ts';
 import { decryptConfig, isKeyInitialized } from '../lib/crypto.ts';
 import { parseStremioId, fetchAndSearchTorrents, createStreamsFromTorrents } from '../lib/stremio_helpers.ts';
+import type { ParsedId } from "../lib/stremio_helpers.ts";
+import { injectRuntimeEnvConfig } from "../lib/config.ts";
+import { getUserHash } from "../lib/debrid/stremthru.ts";
 import { getKv } from "../lib/kv_store.ts"; 
+import type { RuntimeConfig, UserConfig } from "../types.ts";
 
 const CACHE_PREFIX_STREAM = "stream_";
 const CACHE_TTL_STREAM_SECONDS = 60 * 60; 
 const CACHE_TTL_EMPTY_SECONDS = 5 * 60;  
+
+export function getRuntimeConfigOrResponse(userConfig: UserConfig): RuntimeConfig | Response {
+    const runtimeConfig = injectRuntimeEnvConfig(userConfig);
+    if (!runtimeConfig.bitmagnetUrl) {
+        return new Response("Server configuration error: BITMAGNET_URL is required.", { status: 500 });
+    }
+    return runtimeConfig;
+}
+
+export async function buildStreamCacheKey(parsedId: ParsedId, config: UserConfig): Promise<string[]> {
+    const providerHashes = await Promise.all(config.debridServices.map((entry) => getUserHash(entry)));
+    return [
+        CACHE_PREFIX_STREAM + parsedId.imdbId,
+        String(parsedId.season === undefined ? "nosn" : parsedId.season),
+        String(parsedId.episode === undefined ? "noep" : parsedId.episode),
+        config.hideUncached ? "cached" : "all",
+        providerHashes.join(",") || "nop",
+    ];
+}
 
 // Handles stream requests: /<jwe>/stream/:type/:id.json
 export async function handleStreamRequest(jwe: string, type: string, rawId: string): Promise<Response> {
@@ -29,19 +52,12 @@ export async function handleStreamRequest(jwe: string, type: string, rawId: stri
         return new Response('Invalid stream ID format.', { status: 400 });
     }
 
-    // --- BEGIN: Override with Env Var ---
-    const bitmagnetUrlFromEnv = Deno.env.get("BITMAGNET_URL");
-    if (config && bitmagnetUrlFromEnv) {
-        console.log(`Stream Request: Overriding Bitmagnet URL from token with environment variable: ${bitmagnetUrlFromEnv}`);
-        config.bitmagnetUrl = bitmagnetUrlFromEnv;
+    const runtimeConfig = getRuntimeConfigOrResponse(config);
+    if (runtimeConfig instanceof Response) {
+        return runtimeConfig;
     }
-    // --- END: Override with Env Var ---
 
-    const cacheKey = [
-        CACHE_PREFIX_STREAM + parsedId.imdbId,
-        parsedId.season ?? "nosn",
-        parsedId.episode ?? "noep"
-    ];
+    const cacheKey = await buildStreamCacheKey(parsedId, runtimeConfig);
     const logIdentifier = `${type} ${id} (${parsedId.imdbId} S${parsedId.season ?? '-'}E${parsedId.episode ?? '-'})`; 
 
     try {
@@ -55,11 +71,11 @@ export async function handleStreamRequest(jwe: string, type: string, rawId: stri
         }
 
         console.log(`Cache miss for ${logIdentifier}. Fetching torrents...`);
-        const searchResult = await fetchAndSearchTorrents(parsedId, config);
+        const searchResult = await fetchAndSearchTorrents(parsedId, runtimeConfig);
 
         let streams: Stream[] = [];
         if (searchResult && searchResult.torrents.length > 0) {
-            streams = await createStreamsFromTorrents(searchResult.torrents, parsedId, searchResult.title, config);
+            streams = await createStreamsFromTorrents(searchResult.torrents, parsedId, searchResult.title, runtimeConfig);
             console.log(`Found ${streams.length} streams for ${logIdentifier}. Caching result.`);
             await kv.set(cacheKey, streams, { expireIn: CACHE_TTL_STREAM_SECONDS * 1000 }); 
         } else {
