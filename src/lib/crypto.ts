@@ -1,5 +1,6 @@
 import { jose } from '../deps.ts';
-import type { Config } from '../types.ts'; 
+import type { Config, UserConfig } from '../types.ts'; 
+import { normalizeConfig } from "./config.ts";
 
 const ADDON_SECRET_KEY_ENV = Deno.env.get('ADDON_SECRET_KEY');
 let addonSecretKey: CryptoKey | null = null;
@@ -30,7 +31,7 @@ export async function initializeSecretKey(): Promise<boolean> {
 const JWE_ALG = "dir";
 const JWE_ENC = "A256GCM";
 
-export async function encryptConfig(config: Config): Promise<string> {
+export async function encryptConfig(config: UserConfig): Promise<string> {
     if (!addonSecretKey) throw new Error("Encryption key is not initialized.");
     const payload: jose.JWTPayload = config as unknown as jose.JWTPayload;
     const jwe = await new jose.EncryptJWT(payload)
@@ -44,20 +45,9 @@ export async function decryptConfig(jwe: string): Promise<Config | null> {
     if (!addonSecretKey) { console.error("Decryption skipped: Key not initialized."); return null; }
     try {
         const { payload } = await jose.jwtDecrypt(jwe, addonSecretKey);
-        const parsed = payload as unknown as Partial<Config>;
-        if (typeof parsed.bitmagnetUrl !== 'string' || !parsed.bitmagnetUrl) throw new Error("Decrypted config missing 'bitmagnetUrl'");
-        // Use hardcoded defaults matching manifest for simplicity here
-        const finalConfig: Config = {
-            bitmagnetUrl: parsed.bitmagnetUrl,
-            tmdbApiKey: parsed.tmdbApiKey || undefined, premiumizeApiKey: parsed.premiumizeApiKey || undefined,
-            bitmagnetTimeout: typeof parsed.bitmagnetTimeout === 'number' ? parsed.bitmagnetTimeout : 30,
-            bitmagnetSortField: typeof parsed.bitmagnetSortField === 'string' ? parsed.bitmagnetSortField : 'Seeders',
-            bitmagnetSortDescending: typeof parsed.bitmagnetSortDescending === 'boolean' ? parsed.bitmagnetSortDescending : true,
-            bitmagnetSearchLimit: typeof parsed.bitmagnetSearchLimit === 'number' ? parsed.bitmagnetSearchLimit : 30,
-        };
-        if (isNaN(finalConfig.bitmagnetTimeout) || finalConfig.bitmagnetTimeout < 5) finalConfig.bitmagnetTimeout = 30;
-        if (isNaN(finalConfig.bitmagnetSearchLimit) || finalConfig.bitmagnetSearchLimit < 1 || finalConfig.bitmagnetSearchLimit > 100) finalConfig.bitmagnetSearchLimit = 30;
-        return finalConfig;
+        const parsed = payload as unknown;
+        const finalConfig = normalizeConfig(parsed);
+        return finalConfig as Config;
     } catch (error) {
         console.error(`JWE decryption failed: ${error instanceof Error ? error.message : String(error)}`);
         if (error instanceof jose.errors.JWTExpired) console.warn("Config token expired.");
